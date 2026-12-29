@@ -3,7 +3,16 @@
 # The vendored header Sayboard/TinyASR/tinyasr.h comes from the same pinned commit.
 # Run before xcodegen/xcodebuild; CI does this in .github/workflows/build-ipa.yml.
 
-set -euo pipefail
+set -euxo pipefail
+
+# Rust may not be preinstalled on the runner image; install it if missing.
+export PATH="${HOME}/.cargo/bin:${PATH}"
+if ! command -v cargo >/dev/null 2>&1; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+  export PATH="${HOME}/.cargo/bin:${PATH}"
+fi
+rustc --version
+cargo --version
 
 TINYASR_COMMIT="8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
