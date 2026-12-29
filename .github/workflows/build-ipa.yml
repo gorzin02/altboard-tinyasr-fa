@@ -21,6 +21,7 @@ jobs:
           git clone https://github.com/Altboard/Altboard.git app
           git -C app checkout 63675f129b0f34f1f8c742ea389f14500d2096b4
           rsync -a --exclude .github --exclude .git overlay/ app/
+          chmod +x app/scripts/*.sh
           ls app/Sayboard/Services/TinyASRTranscriptionService.swift
 
       - name: Select Xcode
@@ -30,15 +31,15 @@ jobs:
           xcodebuild -version
 
       - name: Install build tools
-        run: brew install xcodegen swiftformat swiftlint
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen swiftformat swiftlint
 
       - name: Bootstrap llama.cpp XCFramework
         working-directory: app
-        run: ./scripts/bootstrap-llama.sh
+        run: bash ./scripts/bootstrap-llama.sh
 
       - name: Build TinyASR static library
         working-directory: app
-        run: ./scripts/build-tinyasr.sh
+        run: bash ./scripts/build-tinyasr.sh
 
       - name: Generate Xcode project
         working-directory: app
