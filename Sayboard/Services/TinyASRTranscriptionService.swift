@@ -102,7 +102,7 @@ final class TinyASRTranscriptionService: ObservableObject {
 
     var err = [CChar](repeating: 0, count: 512)
     guard let pointer = tinyasr_load_file(asrPath, vadPath, &err, err.count) else {
-      let reason = String(cString: err)
+      let reason = String(decoding: err.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
       return .failure(TinyASRLoadFailure(message: reason.isEmpty ? "TinyASR model failed to load" : reason))
     }
     // Split the big steps over the performance cores, as the tinyasr.h Apple notes suggest.
@@ -127,7 +127,7 @@ final class TinyASRTranscriptionService: ObservableObject {
     guard
       let file = tinyasr_file_new(models.pointer, TinyASRModelSpec.languageCode, 0, &err, err.count)
     else {
-      let reason = String(cString: err)
+      let reason = String(decoding: err.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
       return .failed(reason.isEmpty ? "TinyASR session failed to start" : reason)
     }
     defer { tinyasr_file_free(file) }
@@ -164,7 +164,7 @@ final class TinyASRTranscriptionService: ObservableObject {
   private nonisolated static func drain(file: OpaquePointer) -> [TinyASRWord] {
     var drained = [TinyASRWord]()
     while let jsonPointer = tinyasr_file_next(file) {
-      let json = String(cString: jsonPointer)
+      let json = String(validatingCString: jsonPointer) ?? ""
       guard
         let data = json.data(using: .utf8),
         let parsed = try? JSONDecoder().decode([TinyASRWord].self, from: data)
