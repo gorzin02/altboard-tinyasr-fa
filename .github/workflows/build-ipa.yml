@@ -1,0 +1,77 @@
+name: Build unsigned IPA
+
+# Personal fork build: Altboard + TinyASR Persian engine, no paywall (Release config),
+# unsigned. Sign and install the IPA with your own (free) Apple ID afterwards.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: overlay
+
+      - name: Clone upstream Altboard (pinned) and apply TinyASR overlay
+        run: |
+          git clone https://github.com/Altboard/Altboard.git app
+          git -C app checkout 63675f129b0f34f1f8c742ea389f14500d2096b4
+          rsync -a --exclude .github --exclude .git overlay/ app/
+          ls app/Sayboard/Services/TinyASRTranscriptionService.swift
+
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep -i xcode || true
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install build tools
+        run: brew install xcodegen swiftformat swiftlint
+
+      - name: Bootstrap llama.cpp XCFramework
+        working-directory: app
+        run: ./scripts/bootstrap-llama.sh
+
+      - name: Build TinyASR static library
+        working-directory: app
+        run: ./scripts/build-tinyasr.sh
+
+      - name: Generate Xcode project
+        working-directory: app
+        run: xcodegen generate
+
+      - name: Build unsigned Release app
+        working-directory: app
+        run: |
+          xcodebuild \
+            -project Sayboard.xcodeproj \
+            -scheme Sayboard \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package IPA
+        working-directory: app
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          echo "App: ${APP_PATH}"
+          test -n "${APP_PATH}"
+          mkdir -p Payload
+          cp -R "${APP_PATH}" Payload/
+          zip -qry Altboard-TinyASR.ipa Payload
+          ls -lh Altboard-TinyASR.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Altboard-TinyASR-ipa
+          path: app/Altboard-TinyASR.ipa
+          if-no-files-found: error
