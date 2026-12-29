@@ -1,21 +1,11 @@
 import Foundation
-import Security
 
 enum AppGroup {
-  /// Resolved from the signed entitlements so sideload re-signing that
-  /// rewrites the app group identifier still lets the app and the keyboard
-  /// share state. Falls back to the original identifier.
-  static let identifier: String = {
-    if let task = SecTaskCreateFromSelf(nil),
-      let value = SecTaskCopyValueForEntitlement(
-        task, "com.apple.security.application-groups" as CFString, nil),
-      let groups = value as? [String],
-      let first = groups.first
-    {
-      return first
-    }
-    return "group.app.sayboard.shared"
-  }()
+  /// Resolved from the entitlements embedded in the signed binary, so
+  /// sideload re-signing that rewrites the app group identifier still lets
+  /// the app and the keyboard share state. Falls back to the original
+  /// identifier when the signature cannot be parsed.
+  static let identifier: String = Self.signedApplicationGroups().first ?? "group.app.sayboard.shared"
 
   static var containerURL: URL? {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
@@ -23,6 +13,79 @@ enum AppGroup {
 
   static var sharedDefaults: UserDefaults? {
     UserDefaults(suiteName: identifier)
+  }
+
+  /// Reads `com.apple.security.application-groups` from the entitlements
+  /// blob inside this executable's code signature (iOS has no public
+  /// SecTask API). Any parse failure returns an empty list.
+  private static func signedApplicationGroups() -> [String] {
+    guard
+      let executablePath = Bundle.main.executablePath,
+      let data = try? Data(contentsOf: URL(fileURLWithPath: executablePath), options: [.mappedIfSafe]),
+      let entitlements = Self.entitlementsPlist(in: data),
+      let groups = entitlements["com.apple.security.application-groups"] as? [String]
+    else {
+      return []
+    }
+    return groups
+  }
+
+  private static func entitlementsPlist(in data: Data) -> [String: Any]? {
+    // Mach-O 64 header: magic, then 7 UInt32 fields; load commands follow.
+    guard data.count > 32, Self.readUInt32LE(data, 0) == 0xFEED_FACF else { return nil }
+    let commandCount = Int(Self.readUInt32LE(data, 16))
+    var offset = 32
+    for _ in 0..<commandCount {
+      guard offset + 8 <= data.count else { return nil }
+      let command = Self.readUInt32LE(data, offset)
+      let commandSize = Int(Self.readUInt32LE(data, offset + 4))
+      guard commandSize >= 8, offset + commandSize <= data.count else { return nil }
+      // LC_CODE_SIGNATURE = 0x1d; payload is dataoff, datasize.
+      if command == 0x1D, commandSize >= 16 {
+        let signatureOffset = Int(Self.readUInt32LE(data, offset + 8))
+        return Self.entitlementsPlist(inSuperBlobAt: signatureOffset, data: data)
+      }
+      offset += commandSize
+    }
+    return nil
+  }
+
+  private static func entitlementsPlist(inSuperBlobAt base: Int, data: Data) -> [String: Any]? {
+    // SuperBlob header (big-endian): magic, length, count; then index
+    // entries of (type, offset). Entitlements slot type is 5.
+    guard base + 12 <= data.count, Self.readUInt32BE(data, base) == 0xFADE_0CC0 else { return nil }
+    let count = Int(Self.readUInt32BE(data, base + 8))
+    for index in 0..<count {
+      let entry = base + 12 + index * 8
+      guard entry + 8 <= data.count else { return nil }
+      guard Self.readUInt32BE(data, entry) == 5 else { continue }
+      let blobOffset = base + Int(Self.readUInt32BE(data, entry + 4))
+      // Entitlements blob (big-endian): magic 0xfade7171, length, then XML.
+      guard
+        blobOffset + 8 <= data.count,
+        Self.readUInt32BE(data, blobOffset) == 0xFADE_7171
+      else { return nil }
+      let blobLength = Int(Self.readUInt32BE(data, blobOffset + 4))
+      guard blobLength > 8, blobOffset + blobLength <= data.count else { return nil }
+      let plistData = data.subdata(in: (blobOffset + 8)..<(blobOffset + blobLength))
+      let parsed = try? PropertyListSerialization.propertyList(from: plistData, format: nil)
+      return parsed as? [String: Any]
+    }
+    return nil
+  }
+
+  private static func readUInt32LE(_ data: Data, _ offset: Int) -> UInt32 {
+    UInt32(data[offset])
+      | UInt32(data[offset + 1]) << 8
+      | UInt32(data[offset + 2]) << 16
+      | UInt32(data[offset + 3]) << 24
+  }
+
+  private static func readUInt32BE(_ data: Data, _ offset: Int) -> UInt32 {
+    UInt32(data[offset]) << 24
+      | UInt32(data[offset + 1]) << 16
+      | UInt32(data[offset + 2]) << 8
+      | UInt32(data[offset + 3])
   }
 }
 
